@@ -1,6 +1,24 @@
 <script setup lang="ts">
-const { topAbsents } = useAttendance()
+const { topAbsents, availableClasses, fetchClassesList } = useAttendance()
 const { fetchApi, getExportUrl } = useApi()
+
+const now = new Date()
+const exportMonth = ref(now.getMonth() + 1)
+const exportYear = ref(now.getFullYear())
+const exportClass = ref('')
+const isMonthlyExporting = ref(false)
+
+const monthOptions = [
+  'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+  'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
+]
+
+const classOptions = computed(() => availableClasses.value
+  .map((c) => {
+    const item = c as Record<string, unknown> | string
+    return typeof item === 'string' ? item : String(item?.name || item?.class_name || item || '')
+  })
+  .filter(Boolean))
 
 const fromDate = ref('2026-07-01')
 const toDate = ref('2026-07-30')
@@ -62,6 +80,7 @@ const fetchMonthlyRecap = async () => {
 onMounted(() => {
   fetchTopAlfa()
   fetchMonthlyRecap()
+  fetchClassesList()
 })
 
 watch([fromDate, toDate, selectedGrade, selectedMajor], () => {
@@ -183,6 +202,44 @@ const exportToExcel = async () => {
     isExporting.value = false
   }
 }
+
+const exportMonthly = async () => {
+  isMonthlyExporting.value = true
+  showInfo('Memulai penyiapan rekap presensi bulanan...')
+
+  const { getToken } = useApi()
+  const token = getToken()
+  const exportUrl = getExportUrl('/api/v1/export/monthly', {
+    bulan: exportMonth.value,
+    tahun: exportYear.value,
+    kelas: exportClass.value || undefined
+  })
+
+  try {
+    const blob = await $fetch<Blob>(exportUrl, {
+      method: 'GET',
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      },
+      responseType: 'blob'
+    })
+
+    const blobUrl = window.URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = blobUrl
+    link.setAttribute('download', `rekap_presensi_siswa_${exportMonth.value}_${exportYear.value}.xlsx`)
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    window.URL.revokeObjectURL(blobUrl)
+    showSuccess('Rekap presensi bulanan berhasil diunduh!')
+  } catch (err: unknown) {
+    console.error('Monthly export download error:', err)
+    showError(extractApiErrorMessage(err, 'Gagal mengunduh rekap presensi bulanan.'))
+  } finally {
+    isMonthlyExporting.value = false
+  }
+}
 </script>
 
 <template>
@@ -272,7 +329,65 @@ const exportToExcel = async () => {
       </div>
 
       <!-- Export Actions -->
-      <div class="flex items-center gap-3 w-full md:w-auto justify-end">
+      <div class="flex flex-wrap items-center gap-3 w-full md:w-auto justify-end">
+        <div class="relative flex-1 sm:flex-none">
+          <select
+            v-model="exportClass"
+            class="w-full appearance-none bg-surface-white border border-surface-container-highest text-deep-black py-2 pl-3 pr-8 rounded font-body text-xs focus:border-primary focus:ring-1 focus:ring-primary outline-none cursor-pointer font-medium"
+            title="Filter Kelas Export Bulanan"
+          >
+            <option value="">
+              Semua Kelas
+            </option>
+            <option
+              v-for="cls in classOptions"
+              :key="cls"
+              :value="cls"
+            >
+              {{ cls }}
+            </option>
+          </select>
+          <span class="material-symbols-outlined absolute right-2 top-1/2 -translate-y-1/2 text-secondary pointer-events-none text-[20px]">arrow_drop_down</span>
+        </div>
+
+        <div class="relative flex-1 sm:flex-none">
+          <select
+            v-model.number="exportMonth"
+            class="w-full appearance-none bg-surface-white border border-surface-container-highest text-deep-black py-2 pl-3 pr-8 rounded font-body text-xs focus:border-primary focus:ring-1 focus:ring-primary outline-none cursor-pointer font-medium"
+            title="Bulan Export"
+          >
+            <option
+              v-for="(name, idx) in monthOptions"
+              :key="name"
+              :value="idx + 1"
+            >
+              {{ name }}
+            </option>
+          </select>
+          <span class="material-symbols-outlined absolute right-2 top-1/2 -translate-y-1/2 text-secondary pointer-events-none text-[20px]">arrow_drop_down</span>
+        </div>
+
+        <input
+          v-model.number="exportYear"
+          type="number"
+          min="2000"
+          max="2100"
+          class="w-24 appearance-none bg-surface-white border border-surface-container-highest py-2 px-3 rounded font-body text-xs focus:border-primary focus:ring-1 focus:ring-primary outline-none text-deep-black font-medium"
+          title="Tahun Export"
+        >
+
+        <button
+          class="flex items-center justify-center gap-2 bg-primary text-white px-5 py-2 rounded.md font-label text-xs hover:bg-primary-container transition-colors duration-200 shadow-sm font-bold active:scale-95 disabled:opacity-50"
+          :disabled="isMonthlyExporting"
+          @click="exportMonthly"
+        >
+          <span
+            class="material-symbols-outlined text-[18px]"
+            :class="{ 'animate-spin': isMonthlyExporting }"
+          >calendar_month</span>
+          {{ isMonthlyExporting ? 'Mengunduh...' : 'Export Bulanan' }}
+        </button>
+
         <button
           class="flex items-center justify-center gap-2 bg-primary text-white px-5 py-2 rounded.md font-label text-xs hover:bg-primary-container transition-colors duration-200 shadow-sm font-bold active:scale-95 disabled:opacity-50"
           :disabled="isExporting"
